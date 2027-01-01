@@ -11,7 +11,7 @@ A native **Quickshell** Edge Dock plugin for [Omarchy](https://omarchy.org) brin
 ## Features
 
 - **Concave-shouldered frosted glass rail** anchored flush to the left or right screen edge with a crisp hairline border and zero screen-edge stroke.
-- **Circular provider quota rings** with vector brand marks (Antigravity, Codex, Claude, Cursor, plus fallback monogram), warning/critical coloring, and multi-account support.
+- **Circular provider quota rings** showing the active account's **5-hour quota** with vector brand marks (Antigravity, Codex, Claude, Cursor, plus fallback monogram), warning/critical coloring, multi-account support, and a toggleable **WEEKLY** quota cell right below the ring with its reset countdown.
 - **Live working animation**:
   - Orbiting inner spinner arc inside active provider rings when a session is running.
   - Gentle pulsing amber ring when a session is waiting for input.
@@ -19,11 +19,11 @@ A native **Quickshell** Edge Dock plugin for [Omarchy](https://omarchy.org) brin
   - Subtle pulsing accent strip on the tucked auto-hide peek handle.
 - **Curved-tail detail cards**:
   - Hover any provider ring to inspect every account's quota bars and reset countdowns in a compact 2-column grid.
-  - Hover **TODAY**, **MONTH**, **SESSIONS**, or **tok/s** for active sessions plus **Today** and **This month** summary tiles.
+  - Hover **TODAY**, **MONTH**, **SESSIONS**, or **tok/s** for active sessions, **Today** and **This month** summary tiles, and up to **4 saved subscriptions** (amount and next payment date).
 - **In-dock Settings panel**:
   - **Placement:** Left/Right edge, Auto-hide / Always on, Scale (`0.85×` / `1.0×` / `1.15×`), and vertical Position slider (`15%`–`85%`).
-  - **Rail Items:** Toggle Today, This month, Sessions (plus Running only), Live rate (`tok/s`), Refresh button, and individual providers.
-  - **Quotas & Display:** Quota mode (`Current` / `Lowest` / `Highest` / `Average`), Window filter (`All` / `Gemini` / `5-hour` / `Weekly`), Working animation, Warning colors, and Mask emails.
+  - **Rail Items:** Toggle Today, This month, Weekly quota, Sessions (plus Running only), Live rate (`tok/s`), Refresh button, and individual providers.
+  - **Quotas & Display:** Quota mode (`Current` / `Lowest` / `Highest` / `Average`), Window filter (`All` / `Gemini` / `5-hour` / `Weekly`), Working animation, Warning colors, Mask emails, and Subscriptions in card.
   - Persists immediately to `~/.local/state/omarchy/token-monitor-dock.json`.
 - **Wayland / Hyprland native**: `WlrLayer.Top` with `WlrKeyboardFocus.None` (never steals focus), strict click-through `mask: Region`, and auto-hide under fullscreen windows.
 

@@ -30,10 +30,12 @@ Item {
     scale: 1.0,
     showToday: true,
     showMonth: false,
+    showWeekly: true,
     showSessions: true,
     sessionsRunningOnly: false,
     showTokRate: true,
     showRefresh: true,
+    showSubscriptions: true,
     runningIndicator: true,
     warnColors: true,
     maskEmails: false,
@@ -50,10 +52,12 @@ Item {
     scale: 1.0,
     showToday: true,
     showMonth: false,
+    showWeekly: true,
     showSessions: true,
     sessionsRunningOnly: false,
     showTokRate: true,
     showRefresh: true,
+    showSubscriptions: true,
     runningIndicator: true,
     warnColors: true,
     maskEmails: false,
@@ -75,7 +79,8 @@ Item {
     runningSessions: 0,
     totalSessions: 0,
     sessions: [],
-    providers: []
+    providers: [],
+    subscriptions: []
   })
 
   property string side: "left"

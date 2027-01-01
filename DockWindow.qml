@@ -25,10 +25,12 @@ PanelWindow {
 
   readonly property bool showToday: cfg.showToday !== false
   readonly property bool showMonth: cfg.showMonth === true
+  readonly property bool showWeekly: cfg.showWeekly !== false
   readonly property bool showSessions: cfg.showSessions !== false
   readonly property bool sessionsRunningOnly: cfg.sessionsRunningOnly === true
   readonly property bool showTokRate: cfg.showTokRate !== false
   readonly property bool showRefresh: cfg.showRefresh !== false
+  readonly property bool showSubscriptions: cfg.showSubscriptions !== false
   readonly property bool runningIndicator: cfg.runningIndicator !== false
   readonly property bool warnColors: cfg.warnColors !== false
   readonly property var hiddenProviders: Array.isArray(cfg.hiddenProviders) ? cfg.hiddenProviders : []
@@ -604,179 +606,254 @@ PanelWindow {
         }
       }
 
-      // Provider Quota Rings (with Token Monitor's inner orbiting spinner arc!)
+      // Provider Quota Rings (5-hour on ring + optional Weekly cell right below!)
       Repeater {
         model: win.providers
 
-        Item {
-          id: provCell
+        Column {
+          id: provBlock
           required property var modelData
           required property int index
           width: railColumn.width
-          height: win.ringSize + Math.round(22 * win.sc)
+          spacing: Math.round(8 * win.sc)
 
-          readonly property color accentRing: win.ringColorFor(modelData)
-          readonly property int pctValue: Math.max(0, Math.min(100, Number(modelData.percent < 0 ? 0 : modelData.percent)))
-          readonly property bool isSelected: win.activeCardMode === "provider" && win.activeProviderIndex === index && !win.settingsOpen
-          readonly property bool isRunning: modelData.running === true
-          readonly property bool isWaiting: modelData.waiting === true
+          readonly property bool hasWeekly: win.showWeekly && Number(modelData.weeklyPercent) >= 0
 
-          Rectangle {
-            anchors.fill: parent
-            radius: 11
-            color: provMouse.containsMouse || provCell.isSelected ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
-            Behavior on color { ColorAnimation { duration: Style.duration(120) } }
-          }
+          Item {
+            id: provCell
+            width: provBlock.width
+            height: win.ringSize + Math.round(22 * win.sc)
 
-          Column {
-            anchors.centerIn: parent
-            spacing: Math.round(4 * win.sc)
+            readonly property color accentRing: win.ringColorFor(provBlock.modelData)
+            readonly property int pctValue: Math.max(0, Math.min(100, Number(provBlock.modelData.percent < 0 ? 0 : provBlock.modelData.percent)))
+            readonly property bool isSelected: win.activeCardMode === "provider" && win.activeProviderIndex === provBlock.index && !win.settingsOpen
+            readonly property bool isRunning: provBlock.modelData.running === true
+            readonly property bool isWaiting: provBlock.modelData.waiting === true
 
-            Item {
-              width: win.ringSize
-              height: win.ringSize
-              anchors.horizontalCenter: parent.horizontalCenter
+            Rectangle {
+              anchors.fill: parent
+              radius: 11
+              color: provMouse.containsMouse || provCell.isSelected ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
+              Behavior on color { ColorAnimation { duration: Style.duration(120) } }
+            }
 
-              // Outer quota progress ring
-              Canvas {
-                id: ringCanvas
-                anchors.fill: parent
-                property int pct: provCell.pctValue
-                property color ringCol: provCell.accentRing
-                property bool hasData: provCell.modelData.percent >= 0
-                onPctChanged: requestPaint()
-                onRingColChanged: requestPaint()
-                onHasDataChanged: requestPaint()
-                onWidthChanged: requestPaint()
-                Component.onCompleted: requestPaint()
+            Column {
+              anchors.centerIn: parent
+              spacing: Math.round(4 * win.sc)
 
-                onPaint: {
-                  var ctx = getContext("2d")
-                  ctx.reset()
-                  var cx = width / 2
-                  var cy = height / 2
-                  var r = Math.min(width, height) / 2 - 3
+              Item {
+                width: win.ringSize
+                height: win.ringSize
+                anchors.horizontalCenter: parent.horizontalCenter
 
-                  ctx.beginPath()
-                  ctx.arc(cx, cy, r, 0, Math.PI * 2)
-                  ctx.lineWidth = Math.max(2.5, 3.5 * win.sc)
-                  ctx.strokeStyle = "rgba(255, 255, 255, 0.14)"
-                  ctx.stroke()
+                // Outer quota progress ring (5-hour / session)
+                Canvas {
+                  id: ringCanvas
+                  anchors.fill: parent
+                  property int pct: provCell.pctValue
+                  property color ringCol: provCell.accentRing
+                  property bool hasData: provBlock.modelData.percent >= 0
+                  onPctChanged: requestPaint()
+                  onRingColChanged: requestPaint()
+                  onHasDataChanged: requestPaint()
+                  onWidthChanged: requestPaint()
+                  Component.onCompleted: requestPaint()
 
-                  ctx.beginPath()
-                  ctx.arc(cx, cy, r - 3.5, 0, Math.PI * 2)
-                  ctx.fillStyle = "rgba(255, 255, 255, 0.05)"
-                  ctx.fill()
+                  onPaint: {
+                    var ctx = getContext("2d")
+                    ctx.reset()
+                    var cx = width / 2
+                    var cy = height / 2
+                    var r = Math.min(width, height) / 2 - 3
 
-                  if (hasData && pct > 0) {
-                    var startA = -Math.PI / 2
-                    var endA = startA + (Math.PI * 2 * pct) / 100
                     ctx.beginPath()
-                    ctx.arc(cx, cy, r, startA, endA, false)
+                    ctx.arc(cx, cy, r, 0, Math.PI * 2)
                     ctx.lineWidth = Math.max(2.5, 3.5 * win.sc)
-                    ctx.lineCap = "round"
-                    ctx.strokeStyle = ringCol.toString()
+                    ctx.strokeStyle = "rgba(255, 255, 255, 0.14)"
                     ctx.stroke()
+
+                    ctx.beginPath()
+                    ctx.arc(cx, cy, r - 3.5, 0, Math.PI * 2)
+                    ctx.fillStyle = "rgba(255, 255, 255, 0.05)"
+                    ctx.fill()
+
+                    if (hasData && pct > 0) {
+                      var startA = -Math.PI / 2
+                      var endA = startA + (Math.PI * 2 * pct) / 100
+                      ctx.beginPath()
+                      ctx.arc(cx, cy, r, startA, endA, false)
+                      ctx.lineWidth = Math.max(2.5, 3.5 * win.sc)
+                      ctx.lineCap = "round"
+                      ctx.strokeStyle = ringCol.toString()
+                      ctx.stroke()
+                    }
                   }
                 }
+
+                // Orbiting inner loading arc (matches dock.css .edge-dock-ring-spinner)
+                Canvas {
+                  id: spinnerCanvas
+                  anchors.fill: parent
+                  visible: win.runningIndicator && provCell.isRunning && !provCell.isWaiting
+                  onVisibleChanged: if (visible) requestPaint()
+                  onWidthChanged: requestPaint()
+                  Component.onCompleted: requestPaint()
+
+                  onPaint: {
+                    var ctx = getContext("2d")
+                    ctx.reset()
+                    var cx = width / 2
+                    var cy = height / 2
+                    var r = Math.min(width, height) / 2 - Math.max(6.2, 6.8 * win.sc)
+                    if (r <= 4) return
+                    ctx.beginPath()
+                    ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 0.56, false)
+                    ctx.lineWidth = 1.6
+                    ctx.lineCap = "round"
+                    ctx.strokeStyle = "rgba(243, 244, 246, 0.92)"
+                    ctx.stroke()
+                  }
+
+                  RotationAnimation on rotation {
+                    from: 0
+                    to: 360
+                    duration: Style.duration(1400) > 0 ? Style.duration(1400) : 1
+                    loops: Animation.Infinite
+                    running: win.railRevealed && spinnerCanvas.visible && Style.duration(1400) > 0
+                  }
+                }
+
+                // Waiting pulse ring (matches dock.css .edge-dock-ring-waiting)
+                Canvas {
+                  id: waitingCanvas
+                  anchors.fill: parent
+                  visible: win.runningIndicator && provCell.isWaiting
+                  onVisibleChanged: if (visible) requestPaint()
+                  onWidthChanged: requestPaint()
+                  Component.onCompleted: requestPaint()
+
+                  onPaint: {
+                    var ctx = getContext("2d")
+                    ctx.reset()
+                    var cx = width / 2
+                    var cy = height / 2
+                    var r = Math.min(width, height) / 2 - Math.max(6.2, 6.8 * win.sc)
+                    if (r <= 4) return
+                    ctx.beginPath()
+                    ctx.arc(cx, cy, r, 0, Math.PI * 2)
+                    ctx.lineWidth = 1.6
+                    ctx.strokeStyle = "rgba(245, 158, 11, 0.95)"
+                    ctx.stroke()
+                  }
+
+                  SequentialAnimation on opacity {
+                    running: win.railRevealed && waitingCanvas.visible && Style.duration(1200) > 0
+                    loops: Animation.Infinite
+                    NumberAnimation { from: 1.0; to: 0.45; duration: Style.duration(1100); easing.type: Easing.OutCubic }
+                    NumberAnimation { from: 0.45; to: 1.0; duration: Style.duration(1100); easing.type: Easing.OutCubic }
+                  }
+                }
+
+                ProviderGlyph {
+                  width: Math.round(18 * win.sc)
+                  height: Math.round(18 * win.sc)
+                  anchors.centerIn: parent
+                  glyphId: String(provBlock.modelData.id || "")
+                  strokeColor: "#F3F4F6"
+                }
               }
 
-              // Orbiting inner loading arc (matches dock.css .edge-dock-ring-spinner)
-              Canvas {
-                id: spinnerCanvas
-                anchors.fill: parent
-                visible: win.runningIndicator && provCell.isRunning && !provCell.isWaiting
-                onVisibleChanged: if (visible) requestPaint()
-                onWidthChanged: requestPaint()
-                Component.onCompleted: requestPaint()
-
-                onPaint: {
-                  var ctx = getContext("2d")
-                  ctx.reset()
-                  var cx = width / 2
-                  var cy = height / 2
-                  var r = Math.min(width, height) / 2 - Math.max(6.2, 6.8 * win.sc)
-                  if (r <= 4) return
-                  ctx.beginPath()
-                  ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 0.56, false)
-                  ctx.lineWidth = 1.6
-                  ctx.lineCap = "round"
-                  ctx.strokeStyle = "rgba(243, 244, 246, 0.92)"
-                  ctx.stroke()
-                }
-
-                RotationAnimation on rotation {
-                  from: 0
-                  to: 360
-                  duration: Style.duration(1400) > 0 ? Style.duration(1400) : 1
-                  loops: Animation.Infinite
-                  running: win.railRevealed && spinnerCanvas.visible && Style.duration(1400) > 0
-                }
-              }
-
-              // Waiting pulse ring (matches dock.css .edge-dock-ring-waiting)
-              Canvas {
-                id: waitingCanvas
-                anchors.fill: parent
-                visible: win.runningIndicator && provCell.isWaiting
-                onVisibleChanged: if (visible) requestPaint()
-                onWidthChanged: requestPaint()
-                Component.onCompleted: requestPaint()
-
-                onPaint: {
-                  var ctx = getContext("2d")
-                  ctx.reset()
-                  var cx = width / 2
-                  var cy = height / 2
-                  var r = Math.min(width, height) / 2 - Math.max(6.2, 6.8 * win.sc)
-                  if (r <= 4) return
-                  ctx.beginPath()
-                  ctx.arc(cx, cy, r, 0, Math.PI * 2)
-                  ctx.lineWidth = 1.6
-                  ctx.strokeStyle = "rgba(245, 158, 11, 0.95)"
-                  ctx.stroke()
-                }
-
-                SequentialAnimation on opacity {
-                  running: win.railRevealed && waitingCanvas.visible && Style.duration(1200) > 0
-                  loops: Animation.Infinite
-                  NumberAnimation { from: 1.0; to: 0.45; duration: Style.duration(1100); easing.type: Easing.OutCubic }
-                  NumberAnimation { from: 0.45; to: 1.0; duration: Style.duration(1100); easing.type: Easing.OutCubic }
-                }
-              }
-
-              ProviderGlyph {
-                width: Math.round(18 * win.sc)
-                height: Math.round(18 * win.sc)
-                anchors.centerIn: parent
-                glyphId: String(provCell.modelData.id || "")
-                strokeColor: "#F3F4F6"
+              Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                textFormat: Text.PlainText
+                text: String(provBlock.modelData.percentLabel || "--")
+                color: (win.warnColors && String(provBlock.modelData.warnLevel || "") === "crit") ? "#FCA5A5"
+                  : (win.warnColors && String(provBlock.modelData.warnLevel || "") === "warn") ? "#FCD34D"
+                  : "#F3F4F6"
+                font.family: Style.font.family
+                font.pixelSize: Math.max(9, Math.round(11 * win.sc))
+                font.bold: true
               }
             }
 
-            Text {
-              anchors.horizontalCenter: parent.horizontalCenter
-              textFormat: Text.PlainText
-              text: String(provCell.modelData.percentLabel || "--")
-              color: (win.warnColors && String(provCell.modelData.warnLevel || "") === "crit") ? "#FCA5A5"
-                : (win.warnColors && String(provCell.modelData.warnLevel || "") === "warn") ? "#FCD34D"
-                : "#F3F4F6"
-              font.family: Style.font.family
-              font.pixelSize: Math.max(9, Math.round(11 * win.sc))
-              font.bold: true
+            MouseArea {
+              id: provMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              acceptedButtons: Qt.LeftButton | Qt.RightButton
+              cursorShape: Qt.PointingHandCursor
+              onEntered: win.openProviderCard(provBlock.index, provCell)
+              onClicked: function(mouse) {
+                if (mouse.button === Qt.RightButton) { win.activeCardMode = "none"; win.menuOpen = !win.menuOpen; return }
+                if (win.service) win.service.openTokenMonitor()
+              }
             }
           }
 
-          MouseArea {
-            id: provMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            cursorShape: Qt.PointingHandCursor
-            onEntered: win.openProviderCard(provCell.index, provCell)
-            onClicked: function(mouse) {
-              if (mouse.button === Qt.RightButton) { win.activeCardMode = "none"; win.menuOpen = !win.menuOpen; return }
-              if (win.service) win.service.openTokenMonitor()
+          // Weekly quota cell right below the 5-hour ring
+          Item {
+            id: weeklyCell
+            visible: provBlock.hasWeekly
+            width: provBlock.width
+            height: weeklyCol.implicitHeight + Math.round(6 * win.sc)
+
+            Rectangle {
+              anchors.fill: parent
+              radius: 10
+              color: weeklyMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
+              Behavior on color { ColorAnimation { duration: Style.duration(120) } }
+            }
+
+            Column {
+              id: weeklyCol
+              anchors.centerIn: parent
+              spacing: 1
+
+              Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                textFormat: Text.PlainText
+                text: win.t("rail.weekly")
+                color: "#9CA3AF"
+                font.family: Style.font.family
+                font.pixelSize: Math.max(7, Math.round(8 * win.sc))
+                font.bold: true
+                font.letterSpacing: 0.5
+              }
+
+              Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                textFormat: Text.PlainText
+                text: String(provBlock.modelData.weeklyPercentLabel || "--")
+                color: (win.warnColors && String(provBlock.modelData.weeklyWarnLevel || "") === "crit") ? "#FCA5A5"
+                  : (win.warnColors && String(provBlock.modelData.weeklyWarnLevel || "") === "warn") ? "#FCD34D"
+                  : "#F9FAFB"
+                font.family: Style.font.family
+                font.pixelSize: Math.round(13 * win.sc)
+                font.bold: true
+              }
+
+              Text {
+                visible: String(provBlock.modelData.weeklyResetIn || "").length > 0
+                anchors.horizontalCenter: parent.horizontalCenter
+                textFormat: Text.PlainText
+                text: String(provBlock.modelData.weeklyResetIn || "")
+                color: "#8B93A3"
+                font.family: Style.font.family
+                font.pixelSize: Math.max(8, Math.round(9 * win.sc))
+              }
+            }
+
+            MouseArea {
+              id: weeklyMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              acceptedButtons: Qt.LeftButton | Qt.RightButton
+              cursorShape: Qt.PointingHandCursor
+              onEntered: win.openProviderCard(provBlock.index, weeklyCell)
+              onClicked: function(mouse) {
+                if (mouse.button === Qt.RightButton) { win.activeCardMode = "none"; win.menuOpen = !win.menuOpen; return }
+                if (win.service) win.service.openTokenMonitor()
+              }
             }
           }
         }
@@ -1022,6 +1099,7 @@ PanelWindow {
     statsData: win.statsData
     strings: win.strings
     warnColors: win.warnColors
+    showSubscriptions: win.showSubscriptions
     cardShown: win.railRevealed && win.activeCardMode !== "none" && !win.menuOpen && !win.settingsOpen
 
     x: win.isLeft

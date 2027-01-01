@@ -455,6 +455,12 @@ Rectangle {
       }
 
       ToggleRow {
+        labelText: panel.t("settings.showWeekly")
+        checked: panel.cfg.showWeekly !== false
+        onToggled: panel.patch({ showWeekly: !(panel.cfg.showWeekly !== false) })
+      }
+
+      ToggleRow {
         labelText: panel.t("settings.showSessions")
         checked: panel.cfg.showSessions !== false
         onToggled: panel.patch({ showSessions: !(panel.cfg.showSessions !== false) })
@@ -553,6 +559,12 @@ Rectangle {
         labelText: panel.t("settings.maskEmails")
         checked: panel.cfg.maskEmails === true
         onToggled: panel.patch({ maskEmails: !(panel.cfg.maskEmails === true) })
+      }
+
+      ToggleRow {
+        labelText: panel.t("settings.showSubscriptions")
+        checked: panel.cfg.showSubscriptions !== false
+        onToggled: panel.patch({ showSubscriptions: !(panel.cfg.showSubscriptions !== false) })
       }
     }
   }

@@ -13,6 +13,7 @@ Item {
   property var statsData: ({})
   property var strings: null
   property bool warnColors: true
+  property bool showSubscriptions: true
   property real tailCenterY: height / 2
   property bool cardShown: false
   property bool hovered: cardMouse.containsMouse
@@ -563,6 +564,137 @@ Item {
             color: "#9CA3AF"
             font.family: Style.font.family
             font.pixelSize: 11
+          }
+        }
+      }
+    }
+
+    // Subscriptions (up to 4 active accounts: price & next payment date)
+    Column {
+      visible: card.showSubscriptions && card.statsData && card.statsData.subscriptions && card.statsData.subscriptions.length > 0
+      width: parent.width
+      spacing: 7
+
+      Rectangle {
+        width: parent.width
+        height: 1
+        color: Qt.rgba(1, 1, 1, 0.08)
+      }
+
+      Item {
+        width: parent.width
+        height: 18
+
+        Text {
+          anchors.left: parent.left
+          anchors.verticalCenter: parent.verticalCenter
+          textFormat: Text.PlainText
+          text: card.t("card.subscriptions")
+          color: "#F3F4F6"
+          font.family: Style.font.family
+          font.pixelSize: 12
+          font.bold: true
+        }
+
+        Text {
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          textFormat: Text.PlainText
+          text: {
+            var cnt = (card.statsData && card.statsData.subscriptions) ? card.statsData.subscriptions.length : 0
+            return card.tn("card.accounts", cnt).arg(Commons.I18n.formatNumber(cnt))
+          }
+          color: "#9CA3AF"
+          font.family: Style.font.family
+          font.pixelSize: 11
+        }
+      }
+
+      Repeater {
+        model: (card.statsData && card.statsData.subscriptions) ? card.statsData.subscriptions : []
+
+        Item {
+          required property var modelData
+          width: parent.width
+          height: 30
+
+          Column {
+            anchors.left: parent.left
+            anchors.right: subRight.left
+            anchors.rightMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 1
+
+            Row {
+              width: parent.width
+              spacing: 4
+
+              Text {
+                textFormat: Text.PlainText
+                text: String(modelData.account || "")
+                color: "#E5E7EB"
+                font.family: Style.font.family
+                font.pixelSize: 11
+                font.bold: true
+                elide: Text.ElideRight
+                width: Math.min(implicitWidth, parent.width - (subActive.visible ? 14 : 0))
+              }
+
+              Text {
+                id: subActive
+                visible: modelData.active === true
+                textFormat: Text.PlainText
+                text: "✓"
+                color: "#34D399"
+                font.family: Style.font.family
+                font.pixelSize: 10
+                font.bold: true
+                anchors.verticalCenter: parent.verticalCenter
+              }
+            }
+
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: {
+                var days = Number(modelData.daysUntil || 0)
+                var due = days === 0 ? card.t("card.todayDue")
+                  : days === 1 ? card.t("card.tomorrowDue")
+                  : card.t("card.nextPay").arg(String(modelData.nextDate || ""))
+                var p = String(modelData.plan || "")
+                return p ? (p + " · " + due) : due
+              }
+              color: Number(modelData.daysUntil || 0) <= 1 ? "#FCD34D" : "#8B93A3"
+              font.family: Style.font.family
+              font.pixelSize: 10
+              elide: Text.ElideRight
+            }
+          }
+
+          Column {
+            id: subRight
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 1
+
+            Text {
+              anchors.right: parent.right
+              textFormat: Text.PlainText
+              text: String(modelData.amountLabel || "")
+              color: "#F3F4F6"
+              font.family: Style.font.family
+              font.pixelSize: 11
+              font.bold: true
+            }
+
+            Text {
+              anchors.right: parent.right
+              textFormat: Text.PlainText
+              text: String(modelData.nextDate || "")
+              color: "#7C8596"
+              font.family: Style.font.family
+              font.pixelSize: 10
+            }
           }
         }
       }

@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Fetch live stats and limits from Token Monitor's loopback Hub for the Omarchy Edge Dock."""
 
+import calendar
 import datetime
 import json
 import os
@@ -21,8 +22,28 @@ OVERRIDE_PATH = os.path.join(
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_SESSIONS = 6
+MAX_SUBSCRIPTIONS = 4
 MAX_ACCOUNTS_PER_PROVIDER = 12
 MAX_WINDOWS_PER_ACCOUNT = 6
+
+CURRENCY_SYMBOLS = {
+    "USD": "$",
+    "EUR": "€",
+    "GBP": "£",
+    "JPY": "¥",
+    "CNY": "¥",
+    "PHP": "₱",
+    "KRW": "₩",
+    "INR": "₹",
+    "CAD": "C$",
+    "AUD": "A$",
+    "SGD": "S$",
+    "HKD": "HK$",
+    "TWD": "NT$",
+    "BRL": "R$",
+    "CHF": "CHF ",
+    "TRY": "₺",
+}
 
 DEFAULT_ITEM_ORDER = ["today", "month", "providers", "sessions", "tokRate"]
 VALID_SCALES = (0.85, 1.0, 1.15)
@@ -146,10 +167,12 @@ def resolve_config(settings, overrides):
         "scale": scale,
         "showToday": as_bool(overrides.get("showToday"), True),
         "showMonth": as_bool(overrides.get("showMonth"), False),
+        "showWeekly": as_bool(overrides.get("showWeekly"), True),
         "showSessions": as_bool(overrides.get("showSessions"), True),
         "sessionsRunningOnly": as_bool(overrides.get("sessionsRunningOnly"), False),
         "showTokRate": as_bool(overrides.get("showTokRate"), True),
         "showRefresh": as_bool(overrides.get("showRefresh"), True),
+        "showSubscriptions": as_bool(overrides.get("showSubscriptions"), True),
         "runningIndicator": as_bool(
             overrides.get("runningIndicator"),
             as_bool(settings.get("edgeDockRunningIndicatorEnabled"), True),
@@ -357,6 +380,30 @@ def window_matches_filter(win_dict, window_filter):
     return True
 
 
+def warn_level_for(pct):
+    if pct < 0:
+        return "none"
+    if pct <= 10:
+        return "crit"
+    if pct <= 25:
+        return "warn"
+    return "ok"
+
+
+def aggregate_pct(pairs, account_mode):
+    if not pairs:
+        return -1
+    all_pcts = [p for _, p in pairs]
+    active_pcts = [p for act, p in pairs if act]
+    if account_mode == "active" and active_pcts:
+        return min(active_pcts)
+    if account_mode == "highest":
+        return max(all_pcts)
+    if account_mode == "average":
+        return round(sum(all_pcts) / len(all_pcts))
+    return min(all_pcts)
+
+
 def build_providers(limits_obj, config, settings, running_clients, waiting_clients, now_ts):
     raw_list = limits_obj.get("providers") if isinstance(limits_obj, dict) else []
     if not isinstance(raw_list, list):
@@ -386,6 +433,9 @@ def build_providers(limits_obj, config, settings, running_clients, waiting_clien
         name, color = PROVIDER_META.get(pid, (pid.capitalize(), "#94A3B8"))
         accounts = []
         account_pairs = []
+        session_pairs = []
+        weekly_pairs = []
+        weekly_resets = []
 
         for entry in accts_raw:
             raw_email = (
@@ -437,6 +487,14 @@ def build_providers(limits_obj, config, settings, running_clients, waiting_clien
                     )
                 )
 
+            # Respect "gemini" group filter when classifying 5h/weekly too
+            if window_filter == "gemini":
+                scoped = [pair for pair in all_windows if window_matches_filter(pair[0], "gemini")]
+                scoped_pairs = scoped if scoped else all_windows
+            else:
+                scoped_pairs = all_windows
+
+            # Filter displayed detail-card windows according to windowFilter
             if window_filter != "all":
                 matched = [pair for pair in all_windows if window_matches_filter(pair[0], window_filter)]
                 chosen_pairs = matched if matched else all_windows
@@ -447,6 +505,25 @@ def build_providers(limits_obj, config, settings, running_clients, waiting_clien
             metered_pcts = [w["percent"] for w in windows if w["showMeter"]]
             if metered_pcts:
                 account_pairs.append((is_active, min(metered_pcts)))
+
+            # Classify 5-hour (session) vs weekly from scoped_pairs so ring = 5h and rail item = weekly
+            acct_sess = [
+                pair[1]["percent"]
+                for pair in scoped_pairs
+                if pair[1]["showMeter"] and window_matches_filter(pair[0], "5h")
+            ]
+            if acct_sess:
+                session_pairs.append((is_active, min(acct_sess)))
+
+            acct_wk = [
+                pair[1]
+                for pair in scoped_pairs
+                if pair[1]["showMeter"] and window_matches_filter(pair[0], "weekly")
+            ]
+            if acct_wk:
+                lowest_wk = min(acct_wk, key=lambda x: x["percent"])
+                weekly_pairs.append((is_active, lowest_wk["percent"]))
+                weekly_resets.append((is_active, lowest_wk["percent"], lowest_wk["resetIn"]))
 
             accounts.append(
                 {
@@ -465,38 +542,40 @@ def build_providers(limits_obj, config, settings, running_clients, waiting_clien
         # Sort active account first while preserving relative order for others
         accounts.sort(key=lambda a: 0 if a["active"] else 1)
 
-        if not account_pairs:
-            agg_pct = -1
-            warn_level = "none"
-            pct_label = "--"
-        else:
-            all_pcts = [p for _, p in account_pairs]
-            active_pcts = [p for act, p in account_pairs if act]
-            if account_mode == "active" and active_pcts:
-                agg_pct = min(active_pcts)
-            elif account_mode == "highest":
-                agg_pct = max(all_pcts)
-            elif account_mode == "average":
-                agg_pct = round(sum(all_pcts) / len(all_pcts))
-            else:
-                agg_pct = min(all_pcts)
+        agg_pct = aggregate_pct(account_pairs, account_mode)
+        sess_pct = aggregate_pct(session_pairs, account_mode)
+        wk_pct = aggregate_pct(weekly_pairs, account_mode)
 
-            if agg_pct <= 10:
-                warn_level = "crit"
-            elif agg_pct <= 25:
-                warn_level = "warn"
-            else:
-                warn_level = "ok"
-            pct_label = f"{agg_pct}%"
+        # Big ring prefers 5-hour (session) quota; falls back to overall agg_pct if weekly-only
+        ring_pct = sess_pct if sess_pct >= 0 else agg_pct
+        ring_warn = warn_level_for(ring_pct)
+        ring_label = f"{ring_pct}%" if ring_pct >= 0 else "--"
+
+        wk_warn = warn_level_for(wk_pct)
+        wk_label = f"{wk_pct}%" if wk_pct >= 0 else "--"
+        wk_reset_in = ""
+        if weekly_resets:
+            active_resets = [r for r in weekly_resets if r[0]]
+            pool = active_resets if (account_mode == "active" and active_resets) else weekly_resets
+            chosen = max(pool, key=lambda x: x[1]) if account_mode == "highest" else min(pool, key=lambda x: x[1])
+            wk_reset_in = chosen[2]
 
         out.append(
             {
                 "id": pid,
                 "name": name,
                 "color": color,
-                "percent": agg_pct,
-                "percentLabel": pct_label,
-                "warnLevel": warn_level,
+                "percent": ring_pct,
+                "percentLabel": ring_label,
+                "warnLevel": ring_warn,
+                "ringPercent": ring_pct,
+                "ringPercentLabel": ring_label,
+                "ringWarnLevel": ring_warn,
+                "sessionPercent": sess_pct,
+                "weeklyPercent": wk_pct,
+                "weeklyPercentLabel": wk_label,
+                "weeklyWarnLevel": wk_warn,
+                "weeklyResetIn": wk_reset_in,
                 "running": pid in running_clients,
                 "waiting": pid in waiting_clients,
                 "accountCount": len(accounts),
@@ -505,6 +584,131 @@ def build_providers(limits_obj, config, settings, running_clients, waiting_clien
         )
 
     return out
+
+
+def _parse_ymd(val):
+    s = str(val or "").strip()
+    if len(s) != 10:
+        return None
+    try:
+        return datetime.date.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def _add_months(dt, months):
+    total = (dt.month - 1) + months
+    year = dt.year + total // 12
+    month = total % 12 + 1
+    day = min(dt.day, calendar.monthrange(year, month)[1])
+    return datetime.date(year, month, day)
+
+
+def _format_sub_amount(amount_minor, currency, interval, interval_count):
+    try:
+        minor = max(0, int(round(float(amount_minor or 0))))
+    except (TypeError, ValueError):
+        minor = 0
+    code = str(currency or "USD").strip().upper()
+    sym = CURRENCY_SYMBOLS.get(code, f"{code} ")
+    val = minor / 100.0
+    num = f"{int(val):,}" if minor % 100 == 0 else f"{val:,.2f}"
+    count = max(1, int(interval_count or 1))
+    if interval == "year":
+        suffix = "/yr" if count == 1 else f"/{count}yr"
+    else:
+        suffix = "/mo" if count == 1 else f"/{count}mo"
+    return f"{sym}{num}{suffix}"
+
+
+def build_subscriptions(settings, config):
+    raw_subs = settings.get("subscriptions") if isinstance(settings, dict) else []
+    if not isinstance(raw_subs, list):
+        return []
+
+    should_mask = config["maskEmails"]
+    local_ag = settings.get("antigravityLocalAccount") if isinstance(settings, dict) else {}
+    local_ag_email = str(local_ag.get("accountEmail") or "").strip().lower() if isinstance(local_ag, dict) else ""
+    today = datetime.date.today()
+
+    items = []
+    for sub in raw_subs:
+        if not isinstance(sub, dict):
+            continue
+        if sub.get("kind") not in (None, "", "subscription"):
+            continue
+
+        periods = sub.get("periods") if isinstance(sub.get("periods"), list) else []
+        cur = periods[-1] if (periods and isinstance(periods[-1], dict)) else sub
+
+        end_date = _parse_ymd(cur.get("endDate") or sub.get("endDate"))
+        if end_date is not None and end_date < today:
+            continue
+
+        auto_renew = cur.get("autoRenew", sub.get("autoRenew", True)) is not False
+        override_date = _parse_ymd(cur.get("nextRenewalOverride") or sub.get("nextRenewalOverride"))
+        start_date = _parse_ymd(cur.get("startDate") or sub.get("startDate"))
+        interval = str(cur.get("interval") or sub.get("interval") or "month").strip().lower()
+        if interval not in ("month", "year"):
+            interval = "month"
+        try:
+            interval_count = max(1, min(24, int(cur.get("intervalCount") or sub.get("intervalCount") or 1)))
+        except (TypeError, ValueError):
+            interval_count = 1
+
+        next_dt = None
+        if override_date is not None and override_date >= today:
+            next_dt = override_date
+        elif auto_renew and start_date is not None:
+            step = interval_count * (12 if interval == "year" else 1)
+            candidate = start_date
+            iters = 0
+            while candidate < today and iters < 240:
+                iters += 1
+                candidate = _add_months(start_date, iters * step)
+            next_dt = candidate
+        elif end_date is not None and end_date >= today:
+            next_dt = end_date
+        else:
+            continue
+
+        if end_date is not None and next_dt > end_date:
+            next_dt = end_date
+
+        binding = sub.get("binding") if isinstance(sub.get("binding"), dict) else {}
+        raw_email = str(binding.get("accountEmail") or "").strip()
+        raw_acct = (
+            raw_email
+            or str(binding.get("profileName") or "").strip()
+            or str(sub.get("customName") or "").strip()
+            or str(sub.get("provider") or "Subscription").capitalize()
+        )
+        display_acct = mask_email(raw_acct) if (should_mask and "@" in raw_acct) else short_text(raw_acct, 36)
+        plan = short_text(cur.get("planName") or sub.get("planName") or "", 16)
+        amount_minor = cur.get("amountMinor", sub.get("amountMinor", 0))
+        currency = cur.get("currency") or sub.get("currency") or settings.get("currency") or "USD"
+        amount_label = _format_sub_amount(amount_minor, currency, interval, interval_count)
+
+        days_until = max(0, (next_dt - today).days)
+        date_fmt = "%b %-d" if next_dt.year == today.year else "%b %-d, %Y"
+        next_date_str = next_dt.strftime(date_fmt)
+
+        provider = str(sub.get("provider") or "").strip().lower()
+        is_active = bool(provider == "antigravity" and local_ag_email and raw_email.lower() == local_ag_email)
+
+        items.append(
+            {
+                "account": display_acct,
+                "plan": plan,
+                "amountLabel": amount_label,
+                "nextDate": next_date_str,
+                "daysUntil": days_until,
+                "active": is_active,
+            }
+        )
+
+    items.sort(key=lambda x: (x["daysUntil"], x["account"].lower()))
+    return items[:MAX_SUBSCRIPTIONS]
 
 
 def main():
@@ -552,6 +756,7 @@ def main():
         today_obj, now_ts
     )
     providers = build_providers(limits_obj, config, settings, running_clients, waiting_clients, now_ts)
+    subscriptions = build_subscriptions(settings, config)
 
     payload = {
         "online": online,
@@ -577,6 +782,7 @@ def main():
         "totalSessions": total_sessions,
         "sessions": sessions,
         "providers": providers,
+        "subscriptions": subscriptions,
     }
     sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
     return 0
