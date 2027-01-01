@@ -211,23 +211,40 @@ Item {
           height: 1
         }
 
-        // Email + plan badge
+        // Email + active check + plan badge
         Item {
           width: parent.width
           height: 18
 
-          Text {
+          Row {
             anchors.left: parent.left
             anchors.right: planTxt.visible ? planTxt.left : parent.right
             anchors.rightMargin: planTxt.visible ? 8 : 0
             anchors.verticalCenter: parent.verticalCenter
-            textFormat: Text.PlainText
-            text: String(modelData.email || "")
-            color: "#F3F4F6"
-            font.family: Style.font.family
-            font.pixelSize: 13
-            font.bold: true
-            elide: Text.ElideRight
+            spacing: 5
+
+            Text {
+              textFormat: Text.PlainText
+              text: String(modelData.email || "")
+              color: "#F3F4F6"
+              font.family: Style.font.family
+              font.pixelSize: 13
+              font.bold: true
+              elide: Text.ElideRight
+              width: Math.min(implicitWidth, parent.width - (activeMark.visible ? 18 : 0))
+            }
+
+            Text {
+              id: activeMark
+              visible: modelData.active === true
+              textFormat: Text.PlainText
+              text: "✓"
+              color: "#34D399"
+              font.family: Style.font.family
+              font.pixelSize: 12
+              font.bold: true
+              anchors.verticalCenter: parent.verticalCenter
+            }
           }
 
           Text {

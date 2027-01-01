@@ -45,6 +45,7 @@
   "settings.showRefresh": "Refresh button",
   "settings.providers": "Providers",
   "settings.accountMode": "Quota mode",
+  "settings.accountMode.active": "Current",
   "settings.accountMode.lowest": "Lowest",
   "settings.accountMode.highest": "Highest",
   "settings.accountMode.average": "Average",

@@ -26,7 +26,7 @@ MAX_WINDOWS_PER_ACCOUNT = 6
 
 DEFAULT_ITEM_ORDER = ["today", "month", "providers", "sessions", "tokRate"]
 VALID_SCALES = (0.85, 1.0, 1.15)
-VALID_ACCOUNT_MODES = ("lowest", "highest", "average")
+VALID_ACCOUNT_MODES = ("active", "lowest", "highest", "average")
 VALID_WINDOW_FILTERS = ("all", "gemini", "5h", "weekly")
 
 PROVIDER_ORDER = [
@@ -110,9 +110,9 @@ def resolve_config(settings, overrides):
     )
     scale = normalize_scale(overrides.get("scale", 1.0))
 
-    account_mode = overrides.get("accountMode") or "lowest"
+    account_mode = overrides.get("accountMode") or "active"
     if account_mode not in VALID_ACCOUNT_MODES:
-        account_mode = "lowest"
+        account_mode = "active"
 
     window_filter = overrides.get("windowFilter") or "all"
     if window_filter not in VALID_WINDOW_FILTERS:
@@ -357,7 +357,7 @@ def window_matches_filter(win_dict, window_filter):
     return True
 
 
-def build_providers(limits_obj, config, running_clients, waiting_clients, now_ts):
+def build_providers(limits_obj, config, settings, running_clients, waiting_clients, now_ts):
     raw_list = limits_obj.get("providers") if isinstance(limits_obj, dict) else []
     if not isinstance(raw_list, list):
         return []
@@ -365,6 +365,8 @@ def build_providers(limits_obj, config, running_clients, waiting_clients, now_ts
     should_mask = config["maskEmails"]
     account_mode = config["accountMode"]
     window_filter = config["windowFilter"]
+    local_ag = settings.get("antigravityLocalAccount") if isinstance(settings, dict) else {}
+    local_ag_email = str(local_ag.get("accountEmail") or "").strip().lower() if isinstance(local_ag, dict) else ""
 
     grouped = {}
     for entry in raw_list:
@@ -383,7 +385,7 @@ def build_providers(limits_obj, config, running_clients, waiting_clients, now_ts
         accts_raw = grouped[pid][:MAX_ACCOUNTS_PER_PROVIDER]
         name, color = PROVIDER_META.get(pid, (pid.capitalize(), "#94A3B8"))
         accounts = []
-        account_pcts = []
+        account_pairs = []
 
         for entry in accts_raw:
             raw_email = (
@@ -392,8 +394,19 @@ def build_providers(limits_obj, config, running_clients, waiting_clients, now_ts
                 or entry.get("accountLabel")
                 or pid
             )
+            source = str(entry.get("source") or "").strip().lower()
+            source_detail = str(entry.get("sourceDetail") or "").strip().lower()
+            is_active = (source in ("rpc", "cli", "local", "app")) or (
+                source_detail in ("app", "local", "cli")
+            )
+            if not is_active and pid == "antigravity" and local_ag_email:
+                is_active = str(raw_email or "").strip().lower() == local_ag_email
+
             display_email = mask_email(raw_email) if should_mask else short_text(raw_email, 42)
-            plan = short_text(entry.get("planLabel") or entry.get("workspaceKind") or "", 18)
+            plan = short_text(
+                entry.get("planLabel") or entry.get("accountLabel") or entry.get("workspaceKind") or "",
+                18,
+            )
             updated_ago = format_ago(entry.get("updatedAt"), now_ts)
             status = short_text(entry.get("status") or "", 20)
 
@@ -433,12 +446,13 @@ def build_providers(limits_obj, config, running_clients, waiting_clients, now_ts
             windows = [pair[1] for pair in chosen_pairs]
             metered_pcts = [w["percent"] for w in windows if w["showMeter"]]
             if metered_pcts:
-                account_pcts.append(min(metered_pcts))
+                account_pairs.append((is_active, min(metered_pcts)))
 
             accounts.append(
                 {
                     "email": display_email,
                     "plan": plan,
+                    "active": bool(is_active),
                     "status": status,
                     "updatedAgo": updated_ago,
                     "windows": windows,
@@ -448,17 +462,24 @@ def build_providers(limits_obj, config, running_clients, waiting_clients, now_ts
         if not accounts:
             continue
 
-        if not account_pcts:
+        # Sort active account first while preserving relative order for others
+        accounts.sort(key=lambda a: 0 if a["active"] else 1)
+
+        if not account_pairs:
             agg_pct = -1
             warn_level = "none"
             pct_label = "--"
         else:
-            if account_mode == "highest":
-                agg_pct = max(account_pcts)
+            all_pcts = [p for _, p in account_pairs]
+            active_pcts = [p for act, p in account_pairs if act]
+            if account_mode == "active" and active_pcts:
+                agg_pct = min(active_pcts)
+            elif account_mode == "highest":
+                agg_pct = max(all_pcts)
             elif account_mode == "average":
-                agg_pct = round(sum(account_pcts) / len(account_pcts))
+                agg_pct = round(sum(all_pcts) / len(all_pcts))
             else:
-                agg_pct = min(account_pcts)
+                agg_pct = min(all_pcts)
 
             if agg_pct <= 10:
                 warn_level = "crit"
@@ -530,7 +551,7 @@ def main():
     running_sessions, total_sessions, sessions, running_clients, waiting_clients = build_sessions(
         today_obj, now_ts
     )
-    providers = build_providers(limits_obj, config, running_clients, waiting_clients, now_ts)
+    providers = build_providers(limits_obj, config, settings, running_clients, waiting_clients, now_ts)
 
     payload = {
         "online": online,

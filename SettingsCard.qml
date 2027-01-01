@@ -515,8 +515,9 @@ Rectangle {
 
       SegmentedRow {
         labelText: panel.t("settings.accountMode")
-        currentValue: String(panel.cfg.accountMode || "lowest")
+        currentValue: String(panel.cfg.accountMode || "active")
         options: [
+          { value: "active", label: panel.t("settings.accountMode.active") },
           { value: "lowest", label: panel.t("settings.accountMode.lowest") },
           { value: "highest", label: panel.t("settings.accountMode.highest") },
           { value: "average", label: panel.t("settings.accountMode.average") }

@@ -23,7 +23,7 @@ A native **Quickshell** Edge Dock plugin for [Omarchy](https://omarchy.org) brin
 - **In-dock Settings panel**:
   - **Placement:** Left/Right edge, Auto-hide / Always on, Scale (`0.85×` / `1.0×` / `1.15×`), and vertical Position slider (`15%`–`85%`).
   - **Rail Items:** Toggle Today, This month, Sessions (plus Running only), Live rate (`tok/s`), Refresh button, and individual providers.
-  - **Quotas & Display:** Quota mode (`Lowest` / `Highest` / `Average`), Window filter (`All` / `Gemini` / `5-hour` / `Weekly`), Working animation, Warning colors, and Mask emails.
+  - **Quotas & Display:** Quota mode (`Current` / `Lowest` / `Highest` / `Average`), Window filter (`All` / `Gemini` / `5-hour` / `Weekly`), Working animation, Warning colors, and Mask emails.
   - Persists immediately to `~/.local/state/omarchy/token-monitor-dock.json`.
 - **Wayland / Hyprland native**: `WlrLayer.Top` with `WlrKeyboardFocus.None` (never steals focus), strict click-through `mask: Region`, and auto-hide under fullscreen windows.
 

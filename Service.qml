@@ -37,7 +37,7 @@ Item {
     runningIndicator: true,
     warnColors: true,
     maskEmails: false,
-    accountMode: "lowest",
+    accountMode: "active",
     windowFilter: "all",
     hiddenProviders: [],
     itemOrder: ["today", "month", "providers", "sessions", "tokRate"]
@@ -57,7 +57,7 @@ Item {
     runningIndicator: true,
     warnColors: true,
     maskEmails: false,
-    accountMode: "lowest",
+    accountMode: "active",
     windowFilter: "all",
     hiddenProviders: [],
     itemOrder: ["today", "month", "providers", "sessions", "tokRate"]
