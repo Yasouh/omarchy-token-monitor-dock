@@ -1,0 +1,565 @@
+#!/usr/bin/python3
+"""Fetch live stats and limits from Token Monitor's loopback Hub for the Omarchy Edge Dock."""
+
+import datetime
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
+TM_DIR = os.path.expanduser("~/.config/Token Monitor")
+SETTINGS_PATH = os.path.join(TM_DIR, "settings.json")
+CREDS_PATH = os.path.join(TM_DIR, "credentials.json")
+ANCHOR_PATH = os.path.join(TM_DIR, "collector-anchor.json")
+OVERRIDE_PATH = os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+    "omarchy",
+    "token-monitor-dock.json",
+)
+
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_SESSIONS = 6
+MAX_ACCOUNTS_PER_PROVIDER = 12
+MAX_WINDOWS_PER_ACCOUNT = 6
+
+DEFAULT_ITEM_ORDER = ["today", "month", "providers", "sessions", "tokRate"]
+VALID_SCALES = (0.85, 1.0, 1.15)
+VALID_ACCOUNT_MODES = ("lowest", "highest", "average")
+VALID_WINDOW_FILTERS = ("all", "gemini", "5h", "weekly")
+
+PROVIDER_ORDER = [
+    "antigravity",
+    "codex",
+    "claude",
+    "cursor",
+    "gemini",
+    "copilot",
+    "opencode",
+    "cline",
+    "zai",
+    "minimax",
+    "deepseek",
+    "openrouter",
+]
+
+PROVIDER_META = {
+    "antigravity": ("Antigravity", "#4F8BFF"),
+    "codex": ("Codex", "#4DB8B0"),
+    "claude": ("Claude", "#D97757"),
+    "cursor": ("Cursor", "#E5E7EB"),
+    "gemini": ("Gemini", "#8AB4F8"),
+    "copilot": ("Copilot", "#A78BFA"),
+    "opencode": ("OpenCode", "#34D399"),
+    "cline": ("Cline", "#F59E0B"),
+    "zai": ("Z.ai", "#38BDF8"),
+    "minimax": ("MiniMax", "#F472B6"),
+    "deepseek": ("DeepSeek", "#60A5FA"),
+    "openrouter": ("OpenRouter", "#C084FC"),
+}
+
+
+def load_json(path):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def clamp(val, lo, hi, default):
+    try:
+        num = float(val)
+        if not (lo <= num <= hi):
+            return max(lo, min(hi, num))
+        return num
+    except (TypeError, ValueError):
+        return default
+
+
+def as_bool(val, default):
+    if isinstance(val, bool):
+        return val
+    return default
+
+
+def normalize_scale(val):
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return 1.0
+    return min(VALID_SCALES, key=lambda s: abs(s - num))
+
+
+def resolve_config(settings, overrides):
+    side = overrides.get("side") or settings.get("edgeDockSide") or "left"
+    if side not in ("left", "right"):
+        side = "left"
+
+    mode = overrides.get("mode") or settings.get("edgeDockMode") or "autoHide"
+    if mode not in ("autoHide", "alwaysVisible"):
+        mode = "autoHide"
+
+    offset = clamp(
+        overrides.get("offset", settings.get("edgeDockOffset", 0.5)),
+        0.15,
+        0.85,
+        0.5,
+    )
+    scale = normalize_scale(overrides.get("scale", 1.0))
+
+    account_mode = overrides.get("accountMode") or "lowest"
+    if account_mode not in VALID_ACCOUNT_MODES:
+        account_mode = "lowest"
+
+    window_filter = overrides.get("windowFilter") or "all"
+    if window_filter not in VALID_WINDOW_FILTERS:
+        window_filter = "all"
+
+    hidden_raw = overrides.get("hiddenProviders")
+    hidden_providers = []
+    if isinstance(hidden_raw, list):
+        seen = set()
+        for item in hidden_raw[:32]:
+            pid = str(item or "").strip().lower()[:32]
+            if pid and pid not in seen:
+                seen.add(pid)
+                hidden_providers.append(pid)
+
+    order_raw = overrides.get("itemOrder")
+    item_order = []
+    if isinstance(order_raw, list):
+        for item in order_raw:
+            key = str(item or "")
+            if key in DEFAULT_ITEM_ORDER and key not in item_order:
+                item_order.append(key)
+    for key in DEFAULT_ITEM_ORDER:
+        if key not in item_order:
+            item_order.append(key)
+
+    return {
+        "side": side,
+        "mode": mode,
+        "offset": offset,
+        "scale": scale,
+        "showToday": as_bool(overrides.get("showToday"), True),
+        "showMonth": as_bool(overrides.get("showMonth"), False),
+        "showSessions": as_bool(overrides.get("showSessions"), True),
+        "sessionsRunningOnly": as_bool(overrides.get("sessionsRunningOnly"), False),
+        "showTokRate": as_bool(overrides.get("showTokRate"), True),
+        "showRefresh": as_bool(overrides.get("showRefresh"), True),
+        "runningIndicator": as_bool(
+            overrides.get("runningIndicator"),
+            as_bool(settings.get("edgeDockRunningIndicatorEnabled"), True),
+        ),
+        "warnColors": as_bool(
+            overrides.get("warnColors"),
+            as_bool(settings.get("edgeDockWarnColors"), True),
+        ),
+        "maskEmails": as_bool(
+            overrides.get("maskEmails"),
+            as_bool(settings.get("maskLimitAccountEmails"), False),
+        ),
+        "accountMode": account_mode,
+        "windowFilter": window_filter,
+        "hiddenProviders": hidden_providers,
+        "itemOrder": item_order,
+    }
+
+
+def format_tokens(n):
+    try:
+        val = float(n or 0)
+    except (TypeError, ValueError):
+        val = 0.0
+    if val >= 1_000_000_000:
+        return f"{val / 1_000_000_000:.1f}B"
+    if val >= 1_000_000:
+        return f"{val / 1_000_000:.1f}M"
+    if val >= 1_000:
+        return f"{val / 1_000:.1f}K"
+    return str(int(val))
+
+
+def format_cost(cost):
+    try:
+        val = float(cost or 0)
+    except (TypeError, ValueError):
+        val = 0.0
+    if val >= 100:
+        return f"${val:.0f}"
+    if val > 0:
+        return f"${val:.2f}"
+    return "$0"
+
+
+def mask_email(email):
+    s = str(email or "").strip()
+    if "@" not in s:
+        return s[:48]
+    local, domain = s.split("@", 1)
+    if len(local) <= 2:
+        masked = local[0] + "***"
+    else:
+        masked = local[0] + "***" + local[-1]
+    return f"{masked}@{domain}"[:64]
+
+
+def parse_iso(ts):
+    if not ts or not isinstance(ts, str):
+        return None
+    try:
+        return datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def format_ago(ts, now_ts):
+    parsed = parse_iso(ts)
+    if parsed is None:
+        return ""
+    diff = max(0, int(now_ts - parsed))
+    if diff < 60:
+        return "just now"
+    if diff < 3600:
+        return f"{diff // 60}m ago"
+    if diff < 86400:
+        return f"{diff // 3600}h ago"
+    return f"{diff // 86400}d ago"
+
+
+def format_reset(ts, now_ts):
+    parsed = parse_iso(ts)
+    if parsed is None:
+        return ""
+    diff = int(parsed - now_ts)
+    if diff <= 0:
+        return "now"
+    mins = diff // 60
+    hours = mins // 60
+    days = hours // 24
+    if days > 0:
+        return f"{days}d {hours % 24}h"
+    if hours > 0:
+        return f"{hours}h {mins % 60}m"
+    return f"{max(1, mins)}m"
+
+
+def short_text(val, limit=64):
+    return str(val or "").replace("\r", " ").replace("\n", " ").strip()[:limit]
+
+
+def fetch_hub_stats(port, secret):
+    url = f"http://127.0.0.1:{int(port)}/api/stats"
+    req = urllib.request.Request(url)
+    if secret:
+        req.add_header("Authorization", f"Bearer {secret}")
+    with urllib.request.urlopen(req, timeout=2.0) as resp:
+        raw = resp.read(MAX_RESPONSE_BYTES + 1)
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise ValueError("response too large")
+    parsed = json.loads(raw.decode("utf-8"))
+    if not isinstance(parsed, dict):
+        raise ValueError("invalid stats object")
+    return parsed
+
+
+def build_sessions(period_obj, now_ts):
+    raw = period_obj.get("sessions") if isinstance(period_obj, dict) else {}
+    entries = []
+    if isinstance(raw, dict):
+        entries = [v for v in raw.values() if isinstance(v, dict)]
+    elif isinstance(raw, list):
+        entries = [v for v in raw if isinstance(v, dict)]
+
+    items = []
+    running_count = 0
+    running_clients = set()
+    waiting_clients = set()
+
+    for s in entries:
+        client_id = str(s.get("client") or "").strip().lower()
+        last_ts = parse_iso(s.get("lastUsedAt")) or 0
+        live = s.get("liveActivity") if isinstance(s.get("liveActivity"), dict) else {}
+        live_state = str(live.get("state") or "")
+        live_obs = parse_iso(live.get("observedAt")) or 0
+
+        is_waiting = bool(s.get("waitingForInput") is True) or (
+            live_state == "waiting" and (now_ts - live_obs) < 60
+        )
+        is_running = (live_state == "running" and (now_ts - live_obs) < 60) or (
+            last_ts > 0 and (now_ts - last_ts) < 120
+        )
+
+        if is_waiting and client_id:
+            waiting_clients.add(client_id)
+        if is_running:
+            running_count += 1
+            if client_id:
+                running_clients.add(client_id)
+
+        models_map = s.get("models") if isinstance(s.get("models"), dict) else {}
+        top_model = str(s.get("latestModel") or "")
+        if not top_model and models_map:
+            top_model = max(models_map.items(), key=lambda kv: float(kv[1] or 0))[0]
+        model_count = len(models_map)
+        if model_count > 1:
+            meta = f"{model_count} models"
+        elif top_model:
+            meta = short_text(top_model, 28)
+        else:
+            meta = short_text(client_id, 20)
+
+        sid = short_text(s.get("sessionId") or "", 8)
+        title = short_text(s.get("title") or "", 44)
+        if not title:
+            client_label = short_text(client_id or "session", 20).capitalize()
+            title = f"{client_label} · {sid}" if sid else client_label
+
+        ctx_used = s.get("contextUsedTokens")
+        ctx_win = s.get("contextWindowTokens")
+        ctx_pct = -1
+        if isinstance(ctx_used, (int, float)) and isinstance(ctx_win, (int, float)) and ctx_win > 0:
+            ctx_pct = max(0, min(100, round(ctx_used * 100 / ctx_win)))
+
+        items.append(
+            {
+                "sortTs": last_ts,
+                "title": title,
+                "client": short_text(client_id, 24),
+                "meta": meta,
+                "tokens": int(s.get("totalTokens") or 0),
+                "tokensLabel": format_tokens(s.get("totalTokens") or 0),
+                "running": bool(is_running),
+                "waiting": bool(is_waiting),
+                "ago": format_ago(s.get("lastUsedAt"), now_ts),
+                "contextPct": ctx_pct,
+            }
+        )
+
+    items.sort(key=lambda x: (1 if x["running"] else 0, x["sortTs"]), reverse=True)
+    total_sessions = len(items)
+    top_items = [{k: v for k, v in it.items() if k != "sortTs"} for it in items[:MAX_SESSIONS]]
+    return running_count, total_sessions, top_items, running_clients, waiting_clients
+
+
+def window_matches_filter(win_dict, window_filter):
+    label = str(win_dict.get("label") or "").lower()
+    kind = str(win_dict.get("kind") or "").lower()
+    if window_filter == "gemini":
+        return "gemini" in label
+    if window_filter == "5h":
+        return "5-hour" in label or "session" in label or kind == "session"
+    if window_filter == "weekly":
+        return "weekly" in label or kind == "weekly"
+    return True
+
+
+def build_providers(limits_obj, config, running_clients, waiting_clients, now_ts):
+    raw_list = limits_obj.get("providers") if isinstance(limits_obj, dict) else []
+    if not isinstance(raw_list, list):
+        return []
+
+    should_mask = config["maskEmails"]
+    account_mode = config["accountMode"]
+    window_filter = config["windowFilter"]
+
+    grouped = {}
+    for entry in raw_list:
+        if not isinstance(entry, dict):
+            continue
+        pid = str(entry.get("provider") or "").strip().lower()
+        if not pid:
+            continue
+        grouped.setdefault(pid, []).append(entry)
+
+    def sort_key(pid):
+        return (PROVIDER_ORDER.index(pid) if pid in PROVIDER_ORDER else 999, pid)
+
+    out = []
+    for pid in sorted(grouped.keys(), key=sort_key):
+        accts_raw = grouped[pid][:MAX_ACCOUNTS_PER_PROVIDER]
+        name, color = PROVIDER_META.get(pid, (pid.capitalize(), "#94A3B8"))
+        accounts = []
+        account_pcts = []
+
+        for entry in accts_raw:
+            raw_email = (
+                entry.get("accountEmail")
+                or entry.get("accountName")
+                or entry.get("accountLabel")
+                or pid
+            )
+            display_email = mask_email(raw_email) if should_mask else short_text(raw_email, 42)
+            plan = short_text(entry.get("planLabel") or entry.get("workspaceKind") or "", 18)
+            updated_ago = format_ago(entry.get("updatedAt"), now_ts)
+            status = short_text(entry.get("status") or "", 20)
+
+            all_windows = []
+            for w in (entry.get("windows") or [])[:MAX_WINDOWS_PER_ACCOUNT]:
+                if not isinstance(w, dict):
+                    continue
+                rem = w.get("remainingPercent")
+                if rem is None:
+                    used_pct = w.get("usedPercent")
+                    if isinstance(used_pct, (int, float)):
+                        rem = max(0.0, min(100.0, 100.0 - float(used_pct)))
+                if not isinstance(rem, (int, float)):
+                    continue
+                rem_clamped = max(0, min(100, round(float(rem))))
+                show_meter = w.get("showMeter", True) is not False
+                label = short_text(w.get("label") or w.get("kind") or "Quota", 28)
+                reset_in = format_reset(w.get("resetsAt"), now_ts)
+                all_windows.append(
+                    (
+                        w,
+                        {
+                            "label": label,
+                            "percent": rem_clamped,
+                            "resetIn": reset_in,
+                            "showMeter": bool(show_meter),
+                        },
+                    )
+                )
+
+            if window_filter != "all":
+                matched = [pair for pair in all_windows if window_matches_filter(pair[0], window_filter)]
+                chosen_pairs = matched if matched else all_windows
+            else:
+                chosen_pairs = all_windows
+
+            windows = [pair[1] for pair in chosen_pairs]
+            metered_pcts = [w["percent"] for w in windows if w["showMeter"]]
+            if metered_pcts:
+                account_pcts.append(min(metered_pcts))
+
+            accounts.append(
+                {
+                    "email": display_email,
+                    "plan": plan,
+                    "status": status,
+                    "updatedAgo": updated_ago,
+                    "windows": windows,
+                }
+            )
+
+        if not accounts:
+            continue
+
+        if not account_pcts:
+            agg_pct = -1
+            warn_level = "none"
+            pct_label = "--"
+        else:
+            if account_mode == "highest":
+                agg_pct = max(account_pcts)
+            elif account_mode == "average":
+                agg_pct = round(sum(account_pcts) / len(account_pcts))
+            else:
+                agg_pct = min(account_pcts)
+
+            if agg_pct <= 10:
+                warn_level = "crit"
+            elif agg_pct <= 25:
+                warn_level = "warn"
+            else:
+                warn_level = "ok"
+            pct_label = f"{agg_pct}%"
+
+        out.append(
+            {
+                "id": pid,
+                "name": name,
+                "color": color,
+                "percent": agg_pct,
+                "percentLabel": pct_label,
+                "warnLevel": warn_level,
+                "running": pid in running_clients,
+                "waiting": pid in waiting_clients,
+                "accountCount": len(accounts),
+                "accounts": accounts,
+            }
+        )
+
+    return out
+
+
+def main():
+    now_ts = time.time()
+    settings = load_json(SETTINGS_PATH)
+    creds = load_json(CREDS_PATH)
+    overrides = load_json(OVERRIDE_PATH)
+    config = resolve_config(settings, overrides)
+
+    port = settings.get("hubHostPort") or 17321
+    hub_creds = creds.get("credentials", {}).get("hub", {})
+    secret = hub_creds.get("hostSecret", "") if isinstance(hub_creds, dict) else ""
+
+    online = False
+    stats = None
+    try:
+        stats = fetch_hub_stats(port, secret)
+        online = True
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError, json.JSONDecodeError):
+        stats = None
+
+    if stats is not None:
+        periods = stats.get("periods") if isinstance(stats.get("periods"), dict) else {}
+        today_obj = periods.get("today") if isinstance(periods.get("today"), dict) else {}
+        month_obj = periods.get("month") if isinstance(periods.get("month"), dict) else {}
+        limits_obj = stats.get("limits") if isinstance(stats.get("limits"), dict) else {}
+        updated_at = short_text(stats.get("updatedAt") or "", 40)
+    else:
+        anchor = load_json(ANCHOR_PATH)
+        today_obj = anchor.get("today") if isinstance(anchor.get("today"), dict) else {}
+        month_obj = anchor.get("month") if isinstance(anchor.get("month"), dict) else {}
+        limits_obj = {}
+        updated_at = ""
+
+    today_tokens = int(today_obj.get("totalTokens") or 0)
+    today_cost = float(today_obj.get("costUsd") or 0.0)
+    month_tokens = int(month_obj.get("totalTokens") or 0)
+    month_cost = float(month_obj.get("costUsd") or 0.0)
+
+    timed_out = float(today_obj.get("timedOutputTokens") or 0.0)
+    timed_ms = float(today_obj.get("timedDurationMs") or 0.0)
+    tok_per_sec = round(timed_out / (timed_ms / 1000.0)) if timed_ms > 0 and timed_out > 0 else 0
+
+    running_sessions, total_sessions, sessions, running_clients, waiting_clients = build_sessions(
+        today_obj, now_ts
+    )
+    providers = build_providers(limits_obj, config, running_clients, waiting_clients, now_ts)
+
+    payload = {
+        "online": online,
+        "updatedAt": updated_at,
+        "config": config,
+        "side": config["side"],
+        "mode": config["mode"],
+        "offset": config["offset"],
+        "today": {
+            "tokens": today_tokens,
+            "tokensLabel": format_tokens(today_tokens),
+            "costUsd": round(today_cost, 4),
+            "costLabel": format_cost(today_cost),
+        },
+        "month": {
+            "tokens": month_tokens,
+            "tokensLabel": format_tokens(month_tokens),
+            "costUsd": round(month_cost, 4),
+            "costLabel": format_cost(month_cost),
+        },
+        "tokPerSec": int(tok_per_sec),
+        "runningSessions": running_sessions,
+        "totalSessions": total_sessions,
+        "sessions": sessions,
+        "providers": providers,
+    }
+    sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

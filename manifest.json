@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "yasouh.token-monitor-dock",
+  "name": "Token Monitor Edge Dock",
+  "version": "1.0.0",
+  "author": "Yasouh",
+  "description": "Edge dock for Token Monitor showing live usage, quotas, and sessions",
+  "homepage": "https://github.com/Yasouh/omarchy-token-monitor-dock",
+  "license": "MIT",
+  "kinds": [
+    "service"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "Service.qml"
+  }
+}
